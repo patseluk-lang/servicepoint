@@ -3,8 +3,16 @@ info:
   title: ServicePoint API
   version: 0.1.0
   description: >
-    Field service management API: clients, service locations, equipment and users.
+    Field service management API: clients, service locations, equipment, work orders and users.
     All endpoints except login, refresh, logout and health require a Bearer access token.
+
+    Every change of a work order must send the `version` the client started from. If someone
+    changed the work order in the meantime, the API answers 409 VERSION_CONFLICT with the current
+    state instead of overwriting it.
+
+    POST requests that change work orders accept an `Idempotency-Key` header. A repeated request
+    with the same key returns the stored result (header `Idempotent-Replayed: true`) and does not
+    run the operation again.
 servers:
   - url: /api
 tags:
@@ -13,6 +21,7 @@ tags:
   - name: Users
   - name: Clients
   - name: Equipment
+  - name: Work orders
 security:
   - bearerAuth: []
 
@@ -408,6 +417,27 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /equipment/{id}/history:
+    get:
+      tags: [Equipment]
+      summary: Open work orders and completed repairs of the equipment (all roles)
+      description: Cancelled work orders are left out.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Equipment history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  equipment: { $ref: '#/components/schemas/Equipment' }
+                  activeWorkOrders: { type: array, items: { $ref: '#/components/schemas/EquipmentHistoryItem' } }
+                  completedWorkOrders: { type: array, items: { $ref: '#/components/schemas/EquipmentHistoryItem' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /equipment/{id}/qr:
     get:
       tags: [Equipment]
@@ -424,6 +454,325 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /work-orders:
+    get:
+      tags: [Work orders]
+      summary: List work orders
+      description: A technician gets only the work orders assigned to them, whatever the filters say.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          description: Repeat the parameter to match several statuses.
+          schema: { type: array, items: { $ref: '#/components/schemas/WorkOrderStatus' } }
+          style: form
+          explode: true
+        - { name: priority, in: query, schema: { $ref: '#/components/schemas/Priority' } }
+        - { name: technicianId, in: query, schema: { type: string, format: uuid } }
+        - { name: clientId, in: query, schema: { type: string, format: uuid } }
+        - { name: equipmentId, in: query, schema: { type: string, format: uuid } }
+        - name: updatedSince
+          in: query
+          description: Only work orders changed after this moment. Used by the mobile app to sync.
+          schema: { type: string, format: date-time }
+        - { name: sort, in: query, schema: { type: string, enum: [createdAt, dueAt, priority, updatedAt], default: createdAt } }
+        - $ref: '#/components/parameters/OrderDesc'
+      responses:
+        '200':
+          description: A page of work orders
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/WorkOrder' } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Work orders]
+      summary: Create a work order (Administrator, Dispatcher)
+      description: The client and the service location are taken from the equipment.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [equipmentId, problemDescription, faultCategory]
+              properties:
+                equipmentId: { type: string, format: uuid }
+                problemDescription: { type: string, maxLength: 5000 }
+                faultCategory: { $ref: '#/components/schemas/FaultCategory' }
+                priority: { $ref: '#/components/schemas/Priority' }
+                dueAt: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Created work order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkOrderDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /work-orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Work orders]
+      summary: Work order with comments
+      responses:
+        '200':
+          description: Work order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkOrderDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Work orders]
+      summary: Change priority, due date or problem description (Administrator, Dispatcher)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              minProperties: 2
+              properties:
+                version: { type: integer, minimum: 1 }
+                priority: { $ref: '#/components/schemas/Priority' }
+                dueAt: { type: string, format: date-time, nullable: true }
+                problemDescription: { type: string, maxLength: 5000 }
+                faultCategory: { $ref: '#/components/schemas/FaultCategory' }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/history:
+    get:
+      tags: [Work orders]
+      summary: Every change of the work order, oldest first
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: History records
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/WorkOrderHistory' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /work-orders/{id}/assign:
+    post:
+      tags: [Work orders]
+      summary: Assign or reassign a technician (Administrator, Dispatcher)
+      description: Allowed from NEW and ASSIGNED. Leads to ASSIGNED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, technicianId]
+              properties:
+                version: { type: integer, minimum: 1 }
+                technicianId: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /work-orders/{id}/accept:
+    post:
+      tags: [Work orders]
+      summary: Accept the work order (assigned technician)
+      description: ASSIGNED to ACCEPTED.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/start:
+    post:
+      tags: [Work orders]
+      summary: Start the work (assigned technician)
+      description: ACCEPTED to IN_PROGRESS.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/wait-parts:
+    post:
+      tags: [Work orders]
+      summary: Pause the work until parts arrive (assigned technician)
+      description: IN_PROGRESS to WAITING_FOR_PARTS.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/resume:
+    post:
+      tags: [Work orders]
+      summary: Resume the work (assigned technician)
+      description: WAITING_FOR_PARTS to IN_PROGRESS.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VersionBody' }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/cancel:
+    post:
+      tags: [Work orders]
+      summary: Cancel the work order (Administrator, Dispatcher)
+      description: Allowed from any status except COMPLETED and CANCELLED. A cancelled work order cannot be changed.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/diagnostics:
+    post:
+      tags: [Work orders]
+      summary: Record diagnostics results (assigned technician)
+      description: Allowed in IN_PROGRESS and WAITING_FOR_PARTS. Replaces the previous text.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, text]
+              properties:
+                version: { type: integer, minimum: 1 }
+                text: { type: string, maxLength: 5000 }
+      responses:
+        '200': { $ref: '#/components/responses/WorkOrderChanged' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
+  /work-orders/{id}/comments:
+    post:
+      tags: [Work orders]
+      summary: Add a comment
+      description: Comments are only added, so no version is needed. Not allowed on a closed work order.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 2000 }
+      responses:
+        '201':
+          description: Created comment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comment' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -432,6 +781,12 @@ components:
       bearerFormat: JWT
 
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 8 to 100 letters, digits, - or _. The mobile app sends a new UUID for every operation.
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,100}$' }
     Id:
       name: id
       in: path
@@ -455,6 +810,23 @@ components:
       schema: { type: string, enum: [asc, desc], default: desc }
 
   responses:
+    WorkOrderChanged:
+      description: The work order after the change
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WorkOrderDetail' }
+    WorkOrderConflict:
+      description: >
+        VERSION_CONFLICT (details.current holds the current work order), INVALID_TRANSITION,
+        INVALID_STATUS or WORK_ORDER_CLOSED
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unprocessable:
+      description: INVALID_TECHNICIAN or IDEMPOTENCY_KEY_REUSED
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     ValidationError:
       description: Request validation failed
       content:
@@ -569,3 +941,118 @@ components:
         warrantyStatus: { type: string, enum: [ACTIVE, EXPIRED, UNKNOWN] }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    WorkOrderStatus:
+      type: string
+      enum: [NEW, ASSIGNED, ACCEPTED, IN_PROGRESS, WAITING_FOR_PARTS, COMPLETED, CANCELLED]
+    Priority:
+      type: string
+      enum: [LOW, NORMAL, HIGH, CRITICAL]
+    FaultCategory:
+      type: string
+      enum: [REFRIGERATION, ELECTRICAL, MECHANICAL, CONTROL_SYSTEM, OTHER]
+    VersionBody:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+    PersonRef:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string }
+    WorkOrder:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: WO-000123 }
+        status: { $ref: '#/components/schemas/WorkOrderStatus' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        faultCategory: { $ref: '#/components/schemas/FaultCategory' }
+        problemDescription: { type: string }
+        dueAt: { type: string, format: date-time, nullable: true }
+        version: { type: integer }
+        diagnosticsText: { type: string, nullable: true }
+        workPerformed: { type: string, nullable: true }
+        laborMinutes: { type: integer, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        client:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        location:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            address: { type: string }
+        equipment:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            type: { $ref: '#/components/schemas/EquipmentType' }
+            serialNumber: { type: string }
+        technician:
+          allOf:
+            - $ref: '#/components/schemas/PersonRef'
+          nullable: true
+        createdBy: { $ref: '#/components/schemas/PersonRef' }
+    WorkOrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/WorkOrder'
+        - type: object
+          properties:
+            comments: { type: array, items: { $ref: '#/components/schemas/Comment' } }
+    Comment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workOrderId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        text: { type: string }
+        createdAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/PersonRef' }
+    WorkOrderHistory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workOrderId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        action:
+          type: string
+          example: ASSIGNED
+          description: >
+            CREATED, UPDATED, ASSIGNED, ACCEPTED, STARTED, WAITING_FOR_PARTS, RESUMED,
+            CANCELLED, DIAGNOSTICS_RECORDED or COMMENT_ADDED
+        fromStatus:
+          allOf:
+            - $ref: '#/components/schemas/WorkOrderStatus'
+          nullable: true
+        toStatus:
+          allOf:
+            - $ref: '#/components/schemas/WorkOrderStatus'
+          nullable: true
+        changes: { type: object, nullable: true }
+        createdAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/PersonRef' }
+    EquipmentHistoryItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: WO-000123 }
+        status: { $ref: '#/components/schemas/WorkOrderStatus' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        faultCategory: { $ref: '#/components/schemas/FaultCategory' }
+        problemDescription: { type: string }
+        diagnosticsText: { type: string, nullable: true }
+        workPerformed: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+        technician:
+          allOf:
+            - $ref: '#/components/schemas/PersonRef'
+          nullable: true

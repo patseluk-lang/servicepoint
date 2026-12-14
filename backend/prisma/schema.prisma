@@ -15,6 +15,31 @@ enum Role {
   TECHNICIAN
 }
 
+enum WorkOrderStatus {
+  NEW
+  ASSIGNED
+  ACCEPTED
+  IN_PROGRESS
+  WAITING_FOR_PARTS
+  COMPLETED
+  CANCELLED
+}
+
+enum Priority {
+  LOW
+  NORMAL
+  HIGH
+  CRITICAL
+}
+
+enum FaultCategory {
+  REFRIGERATION
+  ELECTRICAL
+  MECHANICAL
+  CONTROL_SYSTEM
+  OTHER
+}
+
 enum EquipmentType {
   REFRIGERATION_UNIT
   FREEZER
@@ -26,15 +51,20 @@ enum EquipmentType {
 }
 
 model User {
-  id            String         @id @default(uuid()) @db.Uuid
-  email         String         @unique
-  passwordHash  String         @map("password_hash")
-  fullName      String         @map("full_name")
-  role          Role
-  isActive      Boolean        @default(true) @map("is_active")
-  createdAt     DateTime       @default(now()) @map("created_at")
-  updatedAt     DateTime       @updatedAt @map("updated_at")
-  refreshTokens RefreshToken[]
+  id                 String             @id @default(uuid()) @db.Uuid
+  email              String             @unique
+  passwordHash       String             @map("password_hash")
+  fullName           String             @map("full_name")
+  role               Role
+  isActive           Boolean            @default(true) @map("is_active")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  refreshTokens      RefreshToken[]
+  assignedWorkOrders WorkOrder[]        @relation("AssignedTechnician")
+  createdWorkOrders  WorkOrder[]        @relation("CreatedBy")
+  workOrderHistory   WorkOrderHistory[]
+  workOrderComments  WorkOrderComment[]
+  idempotencyKeys    IdempotencyKey[]
 
   @@map("users")
 }
@@ -62,6 +92,7 @@ model Client {
   createdAt     DateTime          @default(now()) @map("created_at")
   updatedAt     DateTime          @updatedAt @map("updated_at")
   locations     ServiceLocation[]
+  workOrders    WorkOrder[]
 
   @@map("clients")
 }
@@ -76,6 +107,7 @@ model ServiceLocation {
   updatedAt    DateTime    @updatedAt @map("updated_at")
   client       Client      @relation(fields: [clientId], references: [id], onDelete: Restrict)
   equipment    Equipment[]
+  workOrders   WorkOrder[]
 
   @@index([clientId])
   @@map("service_locations")
@@ -94,7 +126,91 @@ model Equipment {
   createdAt      DateTime        @default(now()) @map("created_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")
   location       ServiceLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  workOrders     WorkOrder[]
 
   @@index([locationId])
   @@map("equipment")
+}
+
+model WorkOrder {
+  id                 String          @id @default(uuid()) @db.Uuid
+  number             Int             @unique @default(autoincrement())
+  clientId           String          @map("client_id") @db.Uuid
+  locationId         String          @map("location_id") @db.Uuid
+  equipmentId        String          @map("equipment_id") @db.Uuid
+  problemDescription String          @map("problem_description")
+  faultCategory      FaultCategory   @map("fault_category")
+  priority           Priority        @default(NORMAL)
+  dueAt              DateTime?       @map("due_at")
+  technicianId       String?         @map("technician_id") @db.Uuid
+  createdById        String          @map("created_by_id") @db.Uuid
+  status             WorkOrderStatus @default(NEW)
+  version            Int             @default(1)
+  diagnosticsText    String?         @map("diagnostics_text")
+  workPerformed      String?         @map("work_performed")
+  laborMinutes       Int?            @map("labor_minutes")
+  completedAt        DateTime?       @map("completed_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+
+  client     Client             @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  location   ServiceLocation    @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  equipment  Equipment          @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  technician User?              @relation("AssignedTechnician", fields: [technicianId], references: [id], onDelete: Restrict)
+  createdBy  User               @relation("CreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  history    WorkOrderHistory[]
+  comments   WorkOrderComment[]
+
+  @@index([status])
+  @@index([technicianId, status])
+  @@index([equipmentId])
+  @@index([clientId])
+  @@index([updatedAt])
+  @@map("work_orders")
+}
+
+model WorkOrderHistory {
+  id          String           @id @default(uuid()) @db.Uuid
+  workOrderId String           @map("work_order_id") @db.Uuid
+  userId      String           @map("user_id") @db.Uuid
+  action      String
+  fromStatus  WorkOrderStatus? @map("from_status")
+  toStatus    WorkOrderStatus? @map("to_status")
+  changes     Json?
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, createdAt])
+  @@map("work_order_history")
+}
+
+model WorkOrderComment {
+  id          String   @id @default(uuid()) @db.Uuid
+  workOrderId String   @map("work_order_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  text        String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, createdAt])
+  @@map("work_order_comments")
+}
+
+model IdempotencyKey {
+  key            String
+  userId         String   @map("user_id") @db.Uuid
+  method         String
+  path           String
+  responseStatus Int      @map("response_status")
+  responseBody   Json     @map("response_body")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([key, userId])
+  @@map("idempotency_keys")
 }

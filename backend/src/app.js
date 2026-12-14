@@ -9,6 +9,7 @@ import { authRouter, meRouter } from './modules/auth/auth.routes.js';
 import { clientsRouter } from './modules/clients/clients.routes.js';
 import { equipmentRouter } from './modules/equipment/equipment.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
+import { workOrdersRouter } from './modules/workOrders/workOrders.routes.js';
 
 export function createApp() {
   const app = express();
@@ -33,6 +34,7 @@ export function createApp() {
   app.use('/api/users', usersRouter);
   app.use('/api/clients', clientsRouter);
   app.use('/api/equipment', equipmentRouter);
+  app.use('/api/work-orders', workOrdersRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

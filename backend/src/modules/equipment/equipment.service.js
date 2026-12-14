@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import { prisma } from '../../db.js';
 import { ConflictError, NotFoundError } from '../../errors.js';
 import { paginated, toSkipTake } from '../../lib/pagination.js';
+import { formatNumber } from '../workOrders/workOrders.rules.js';
 
 const toDate = (value) => (value ? new Date(`${value}T00:00:00Z`) : null);
 const fromDate = (value) => (value ? value.toISOString().slice(0, 10) : null);
@@ -92,4 +93,33 @@ export async function equipmentQrPng(id) {
     throw new NotFoundError('Equipment not found');
   }
   return QRCode.toBuffer(qrPayload(id), { type: 'png', width: 512, margin: 2 });
+}
+
+// Previous repairs and open work orders of one unit, for the technician who scans its QR code.
+export async function getEquipmentHistory(id) {
+  const equipment = await getEquipment(id);
+  const workOrders = await prisma.workOrder.findMany({
+    where: { equipmentId: id, status: { not: 'CANCELLED' } },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      priority: true,
+      faultCategory: true,
+      problemDescription: true,
+      diagnosticsText: true,
+      workPerformed: true,
+      createdAt: true,
+      completedAt: true,
+      technician: { select: { id: true, fullName: true } },
+    },
+  });
+
+  const shaped = workOrders.map((wo) => ({ ...wo, number: formatNumber(wo.number) }));
+  return {
+    equipment,
+    activeWorkOrders: shaped.filter((wo) => wo.status !== 'COMPLETED'),
+    completedWorkOrders: shaped.filter((wo) => wo.status === 'COMPLETED'),
+  };
 }

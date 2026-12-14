@@ -12,7 +12,7 @@ const passwordHash = bcrypt.hashSync(PASSWORD, 4);
 
 export async function resetDatabase() {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE refresh_tokens, equipment, service_locations, clients, users RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE idempotency_keys, work_order_comments, work_order_history, work_orders, refresh_tokens, equipment, service_locations, clients, users RESTART IDENTITY CASCADE',
   );
 }
 
@@ -49,5 +49,19 @@ export async function createClientWithLocation() {
       locations: { create: { name: 'Store 1', address: 'Kyiv, Shevchenka 10' } },
     },
     include: { locations: true },
+  });
+}
+
+export async function createEquipment() {
+  const client = await createClientWithLocation();
+  return prisma.equipment.create({
+    data: {
+      locationId: client.locations[0].id,
+      name: 'Walk-in cooler',
+      type: 'REFRIGERATION_UNIT',
+      manufacturer: 'Polair',
+      model: 'KXH-11.75',
+      serialNumber: `SN-${crypto.randomUUID()}`,
+    },
   });
 }

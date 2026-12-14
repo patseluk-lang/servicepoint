@@ -7,6 +7,7 @@ import {
   createEquipment,
   equipmentQrPng,
   getEquipment,
+  getEquipmentHistory,
   listEquipment,
 } from './equipment.service.js';
 
@@ -64,6 +65,10 @@ equipmentRouter.post(
 
 equipmentRouter.get('/:id', validate({ params: idParam }), async (req, res) => {
   res.json(await getEquipment(req.validated.params.id));
+});
+
+equipmentRouter.get('/:id/history', validate({ params: idParam }), async (req, res) => {
+  res.json(await getEquipmentHistory(req.validated.params.id));
 });
 
 equipmentRouter.get('/:id/qr', validate({ params: idParam }), async (req, res) => {
