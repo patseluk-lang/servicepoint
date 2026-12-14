@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requireRole } from '../../middleware/auth.js';
-import { validate } from '../../middleware/validate.js';
+import { idParam, partialBody, validate } from '../../middleware/validate.js';
 import { paginationQuery } from '../../lib/pagination.js';
 import { createUser, listUsers, updateUser } from './users.service.js';
 
@@ -47,13 +47,13 @@ usersRouter.post(
 usersRouter.patch(
   '/:id',
   validate({
-    params: { id: z.uuid() },
-    body: {
+    params: idParam,
+    body: partialBody({
       fullName: z.string().trim().min(1).max(200).optional(),
       role: roleEnum.optional(),
       isActive: z.boolean().optional(),
       password: password.optional(),
-    },
+    }),
   }),
   async (req, res) => {
     const { params, body } = req.validated;

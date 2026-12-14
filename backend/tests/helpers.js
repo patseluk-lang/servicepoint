@@ -37,3 +37,17 @@ export async function loginAs(role, overrides = {}) {
 export async function disconnect() {
   await prisma.$disconnect();
 }
+
+export async function createClientWithLocation() {
+  return prisma.client.create({
+    data: {
+      name: 'Fresh Market',
+      contactPerson: 'Iryna Koval',
+      phone: '+380441234567',
+      email: 'ops@freshmarket.test',
+      address: 'Kyiv, Khreshchatyk 1',
+      locations: { create: { name: 'Store 1', address: 'Kyiv, Shevchenka 10' } },
+    },
+    include: { locations: true },
+  });
+}
