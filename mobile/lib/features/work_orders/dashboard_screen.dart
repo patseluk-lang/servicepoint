@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api_exception.dart';
 import '../auth/auth_controller.dart';
+import '../auth/profile_screen.dart';
 import 'dashboard_stats.dart';
 import 'widgets.dart';
 import 'work_orders_repository.dart';
@@ -25,9 +26,9 @@ class DashboardScreen extends ConsumerWidget {
         title: const Text('ServicePoint'),
         actions: [
           IconButton(
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
-            onPressed: () => ref.read(authProvider.notifier).logout(),
+            tooltip: 'Profile',
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ProfileScreen())),
           ),
         ],
       ),

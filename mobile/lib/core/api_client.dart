@@ -42,6 +42,10 @@ class ApiClient {
     );
   }
 
+  Future<dynamic> delete(String path, {Map<String, String>? query}) {
+    return _send('DELETE', path, query: query);
+  }
+
   /// Requests that do not need a session: login, refresh, logout.
   Future<dynamic> postPublic(String path, Object body) async {
     final response = await _raw('POST', path, body: body);

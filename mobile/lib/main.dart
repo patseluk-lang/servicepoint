@@ -14,6 +14,8 @@ void main() {
   );
 }
 
+final _navigatorKey = GlobalKey<NavigatorState>();
+
 class ServicePointApp extends ConsumerWidget {
   const ServicePointApp({super.key});
 
@@ -21,7 +23,15 @@ class ServicePointApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
 
+    // When the session ends on any screen, close everything that was opened on top of the home screen.
+    ref.listen(authProvider, (previous, next) {
+      if (previous?.value != null && next is AsyncData && next.value == null) {
+        _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+      }
+    });
+
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'ServicePoint',
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal)),
       home: switch (auth) {
