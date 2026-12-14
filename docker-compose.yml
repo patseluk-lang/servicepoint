@@ -15,5 +15,20 @@ services:
       timeout: 5s
       retries: 10
 
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      LOG_LEVEL: info
+      DATABASE_URL: postgresql://servicepoint:servicepoint@db:5432/servicepoint
+      # Demo values. Override them through a .env file next to this compose file.
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-demo-secret-change-me}
+      SEED_PASSWORD: ${SEED_PASSWORD:-Demo1234!}
+    ports:
+      - "3000:3000"
+
 volumes:
   db_data:
