@@ -1,0 +1,39 @@
+import bcrypt from 'bcryptjs';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { prisma } from '../src/db.js';
+
+export const app = createApp();
+export const api = () => request(app);
+export const PASSWORD = 'Password123';
+
+// A low cost factor keeps the tests fast. Production code uses its own setting.
+const passwordHash = bcrypt.hashSync(PASSWORD, 4);
+
+export async function resetDatabase() {
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE TABLE refresh_tokens, equipment, service_locations, clients, users RESTART IDENTITY CASCADE',
+  );
+}
+
+export async function createUser(role, overrides = {}) {
+  return prisma.user.create({
+    data: {
+      email: `${role.toLowerCase()}-${crypto.randomUUID()}@test.local`,
+      fullName: `Test ${role}`,
+      role,
+      passwordHash,
+      ...overrides,
+    },
+  });
+}
+
+export async function loginAs(role, overrides = {}) {
+  const user = await createUser(role, overrides);
+  const res = await api().post('/api/auth/login').send({ email: user.email, password: PASSWORD });
+  return { user, ...res.body, auth: { Authorization: `Bearer ${res.body.accessToken}` } };
+}
+
+export async function disconnect() {
+  await prisma.$disconnect();
+}
