@@ -1,0 +1,571 @@
+openapi: 3.0.3
+info:
+  title: ServicePoint API
+  version: 0.1.0
+  description: >
+    Field service management API: clients, service locations, equipment and users.
+    All endpoints except login, refresh, logout and health require a Bearer access token.
+servers:
+  - url: /api
+tags:
+  - name: Health
+  - name: Auth
+  - name: Users
+  - name: Clients
+  - name: Equipment
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service and database status
+      security: []
+      responses:
+        '200':
+          description: Service and database are available
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  database: { type: string, example: ok }
+        '503':
+          description: Database is unavailable
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, example: dispatcher@servicepoint.local }
+                password: { type: string, example: Demo1234! }
+      responses:
+        '200':
+          description: Tokens and the user profile
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/TokenPair'
+                  - type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange a refresh token for a new token pair
+      description: The refresh token is single-use. After a successful call the old token is revoked.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshTokenBody' }
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke a refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshTokenBody' }
+      responses:
+        '204': { description: Token revoked or already invalid }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Current user profile
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /users:
+    get:
+      tags: [Users]
+      summary: List users (Administrator)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: role, in: query, schema: { $ref: '#/components/schemas/Role' } }
+        - { name: isActive, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: search, in: query, description: Matches email or full name, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [createdAt, email, fullName], default: createdAt } }
+        - $ref: '#/components/parameters/OrderDesc'
+      responses:
+        '200':
+          description: A page of users
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/User' } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Users]
+      summary: Create a user (Administrator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, fullName, role]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 72 }
+                fullName: { type: string, maxLength: 200 }
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '201':
+          description: Created user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /users/{id}:
+    patch:
+      tags: [Users]
+      summary: Update a user (Administrator)
+      description: >
+        Deactivation or a password change revokes all refresh tokens of the user.
+        An administrator cannot change their own role or deactivate themselves.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                fullName: { type: string, maxLength: 200 }
+                role: { $ref: '#/components/schemas/Role' }
+                isActive: { type: boolean }
+                password: { type: string, minLength: 8, maxLength: 72 }
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /clients:
+    get:
+      tags: [Clients]
+      summary: List clients (Administrator, Dispatcher)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: search, in: query, description: Matches client name, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, createdAt], default: name } }
+        - $ref: '#/components/parameters/OrderAsc'
+      responses:
+        '200':
+          description: A page of clients
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          allOf:
+                            - $ref: '#/components/schemas/Client'
+                            - type: object
+                              properties:
+                                locationCount: { type: integer }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Clients]
+      summary: Create a client (Administrator, Dispatcher)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ClientInput'
+              required: [name, contactPerson, phone, email, address]
+      responses:
+        '201':
+          description: Created client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /clients/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Clients]
+      summary: Client with its service locations (Administrator, Dispatcher)
+      responses:
+        '200':
+          description: Client
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Client'
+                  - type: object
+                    properties:
+                      locations: { type: array, items: { $ref: '#/components/schemas/ServiceLocation' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Clients]
+      summary: Update a client (Administrator, Dispatcher)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ClientInput'
+              minProperties: 1
+      responses:
+        '200':
+          description: Updated client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /clients/{id}/locations:
+    post:
+      tags: [Clients]
+      summary: Add a service location to a client (Administrator, Dispatcher)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, address]
+              properties:
+                name: { type: string, maxLength: 200 }
+                address: { type: string, maxLength: 500 }
+                contactPhone: { type: string, example: '+380441234567' }
+      responses:
+        '201':
+          description: Created location
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceLocation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /equipment:
+    get:
+      tags: [Equipment]
+      summary: List equipment (all roles)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - { name: locationId, in: query, schema: { type: string, format: uuid } }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/EquipmentType' } }
+        - { name: search, in: query, description: 'Matches name, model or serial number', schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, createdAt, warrantyUntil], default: name } }
+        - $ref: '#/components/parameters/OrderAsc'
+      responses:
+        '200':
+          description: A page of equipment
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Equipment' } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Equipment]
+      summary: Register equipment (Administrator, Dispatcher)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [locationId, name, type, manufacturer, model, serialNumber]
+              properties:
+                locationId: { type: string, format: uuid }
+                name: { type: string, maxLength: 200 }
+                type: { $ref: '#/components/schemas/EquipmentType' }
+                manufacturer: { type: string, maxLength: 200 }
+                model: { type: string, maxLength: 200 }
+                serialNumber: { type: string, maxLength: 100 }
+                commissionedAt: { type: string, format: date }
+                warrantyUntil: { type: string, format: date }
+      responses:
+        '201':
+          description: Registered equipment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Equipment' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /equipment/{id}:
+    get:
+      tags: [Equipment]
+      summary: Equipment with its location and client (all roles)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Equipment
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Equipment'
+                  - type: object
+                    properties:
+                      location:
+                        type: object
+                        properties:
+                          id: { type: string, format: uuid }
+                          name: { type: string }
+                          address: { type: string }
+                          client:
+                            type: object
+                            properties:
+                              id: { type: string, format: uuid }
+                              name: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /equipment/{id}/qr:
+    get:
+      tags: [Equipment]
+      summary: QR code of the equipment as a PNG image (all roles)
+      description: The code contains the text servicepoint:equipment:{id}.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: PNG image
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    OrderAsc:
+      name: order
+      in: query
+      schema: { type: string, enum: [asc, desc], default: asc }
+    OrderDesc:
+      name: order
+      in: query
+      schema: { type: string, enum: [asc, desc], default: desc }
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Not allowed for the role of the current user
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: The request conflicts with the current state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details: { type: object }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+    TokenPair:
+      type: object
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+    RefreshTokenBody:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+    Role:
+      type: string
+      enum: [ADMIN, DISPATCHER, TECHNICIAN]
+    EquipmentType:
+      type: string
+      enum: [REFRIGERATION_UNIT, FREEZER, INDUSTRIAL_OVEN, COFFEE_MACHINE, AIR_CONDITIONER, VENTILATION, OTHER]
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        fullName: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        isActive: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ClientInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 200 }
+        contactPerson: { type: string, maxLength: 200 }
+        phone: { type: string, example: '+380441234567' }
+        email: { type: string, format: email }
+        address: { type: string, maxLength: 500 }
+    Client:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        contactPerson: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        address: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ServiceLocation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        clientId: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string }
+        contactPhone: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Equipment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        locationId: { type: string, format: uuid }
+        name: { type: string }
+        type: { $ref: '#/components/schemas/EquipmentType' }
+        manufacturer: { type: string }
+        model: { type: string }
+        serialNumber: { type: string }
+        commissionedAt: { type: string, format: date, nullable: true }
+        warrantyUntil: { type: string, format: date, nullable: true }
+        warrantyStatus: { type: string, enum: [ACTIVE, EXPIRED, UNKNOWN] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }

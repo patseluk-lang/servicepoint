@@ -2,6 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { prisma } from './db.js';
+import { docsRouter } from './docs.js';
 import { logger } from './logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter, meRouter } from './modules/auth/auth.routes.js';
@@ -26,6 +27,7 @@ export function createApp() {
     }
   });
 
+  app.use('/api/docs', docsRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/me', meRouter);
   app.use('/api/users', usersRouter);
