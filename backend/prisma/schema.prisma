@@ -40,6 +40,19 @@ enum FaultCategory {
   OTHER
 }
 
+enum Unit {
+  PCS
+  M
+  L
+  KG
+}
+
+enum InventoryTransactionType {
+  RECEIPT
+  WRITE_OFF
+  ADJUSTMENT
+}
+
 enum EquipmentType {
   REFRIGERATION_UNIT
   FREEZER
@@ -65,6 +78,7 @@ model User {
   workOrderHistory   WorkOrderHistory[]
   workOrderComments  WorkOrderComment[]
   idempotencyKeys    IdempotencyKey[]
+  inventoryTxns      InventoryTransaction[]
 
   @@map("users")
 }
@@ -160,6 +174,8 @@ model WorkOrder {
   createdBy  User               @relation("CreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   history    WorkOrderHistory[]
   comments   WorkOrderComment[]
+  parts      WorkOrderPart[]
+  inventory  InventoryTransaction[]
 
   @@index([status])
   @@index([technicianId, status])
@@ -213,4 +229,53 @@ model IdempotencyKey {
 
   @@id([key, userId])
   @@map("idempotency_keys")
+}
+
+model SparePart {
+  id             String                 @id @default(uuid()) @db.Uuid
+  name           String
+  sku            String                 @unique
+  manufacturer   String
+  unit           Unit
+  quantityOnHand Decimal                @default(0) @map("quantity_on_hand") @db.Decimal(12, 3)
+  minQuantity    Decimal                @default(0) @map("min_quantity") @db.Decimal(12, 3)
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @updatedAt @map("updated_at")
+  workOrderParts WorkOrderPart[]
+  transactions   InventoryTransaction[]
+
+  @@map("spare_parts")
+}
+
+model WorkOrderPart {
+  id          String    @id @default(uuid()) @db.Uuid
+  workOrderId String    @map("work_order_id") @db.Uuid
+  sparePartId String    @map("spare_part_id") @db.Uuid
+  quantity    Decimal   @db.Decimal(12, 3)
+  writtenOff  Boolean   @default(false) @map("written_off")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  sparePart   SparePart @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
+
+  @@unique([workOrderId, sparePartId])
+  @@map("work_order_parts")
+}
+
+model InventoryTransaction {
+  id          String                   @id @default(uuid()) @db.Uuid
+  sparePartId String                   @map("spare_part_id") @db.Uuid
+  type        InventoryTransactionType
+  quantity    Decimal                  @db.Decimal(12, 3)
+  workOrderId String?                  @map("work_order_id") @db.Uuid
+  userId      String                   @map("user_id") @db.Uuid
+  comment     String?
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  sparePart   SparePart                @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
+  workOrder   WorkOrder?               @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  user        User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([sparePartId, createdAt])
+  @@index([workOrderId])
+  @@map("inventory_transactions")
 }

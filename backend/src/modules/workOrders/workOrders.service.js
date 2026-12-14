@@ -1,9 +1,12 @@
 import { prisma } from '../../db.js';
 import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../../errors.js';
 import { paginated, toSkipTake } from '../../lib/pagination.js';
+import { toDecimalString, toNumber } from '../../lib/quantity.js';
+import { changeStock } from '../inventory/inventory.service.js';
 import {
   CLOSED_STATUSES,
   DIAGNOSTICS_STATUSES,
+  PARTS_STATUSES,
   HISTORY_ACTION,
   STATUS,
   TRANSITIONS,
@@ -23,11 +26,33 @@ const summaryInclude = {
 const detailInclude = {
   ...summaryInclude,
   comments: { orderBy: { createdAt: 'asc' }, include: { user: person } },
+  parts: {
+    orderBy: { createdAt: 'asc' },
+    include: {
+      sparePart: { select: { id: true, name: true, sku: true, unit: true, quantityOnHand: true } },
+    },
+  },
 };
+
+// Each part line shows the current stock, so the technician sees a shortage before completing.
+function presentPartLine({ sparePartId, workOrderId, ...line }) {
+  const quantity = toNumber(line.quantity);
+  const onHand = toNumber(line.sparePart.quantityOnHand);
+  return {
+    ...line,
+    quantity,
+    sparePart: { ...line.sparePart, quantityOnHand: onHand },
+    enoughStock: line.writtenOff || onHand >= quantity,
+  };
+}
 
 export function present(workOrder) {
   const { number, clientId, locationId, equipmentId, technicianId, createdById, ...rest } = workOrder;
-  return { ...rest, number: formatNumber(number) };
+  const result = { ...rest, number: formatNumber(number) };
+  if (workOrder.parts) {
+    result.parts = workOrder.parts.map(presentPartLine);
+  }
+  return result;
 }
 
 function isOffice(user) {
@@ -56,7 +81,8 @@ async function versionConflict(tx, id) {
 
 // Loads the work order, runs the checks, then updates it only if the version is still the one
 // the client started from. Every change bumps the version and writes a history record.
-async function changeWorkOrder(tx, { id, user, version, check, data, history }) {
+// `apply(workOrder)` runs inside the same transaction after the update, for related rows.
+async function changeWorkOrder(tx, { id, user, version, check, data = {}, history, apply }) {
   const workOrder = await tx.workOrder.findUnique({ where: { id } });
   assertVisible(user, workOrder);
   assertOpen(workOrder);
@@ -73,6 +99,8 @@ async function changeWorkOrder(tx, { id, user, version, check, data, history }) 
     throw await versionConflict(tx, id);
   }
 
+  const extraChanges = apply ? await apply(workOrder) : undefined;
+
   await tx.workOrderHistory.create({
     data: {
       workOrderId: id,
@@ -80,7 +108,7 @@ async function changeWorkOrder(tx, { id, user, version, check, data, history }) 
       action: history.action,
       fromStatus: workOrder.status,
       toStatus: data.status ?? workOrder.status,
-      changes: history.changes ?? undefined,
+      changes: extraChanges ?? history.changes ?? undefined,
     },
   });
 
@@ -257,4 +285,122 @@ export async function addComment(tx, user, id, { text }) {
     },
   });
   return comment;
+}
+
+function assignedTechnicianIn(user, statuses, message) {
+  if (user.role !== 'TECHNICIAN') {
+    throw new ForbiddenError();
+  }
+  return (workOrder) => {
+    if (workOrder.technicianId !== user.id) {
+      throw new NotFoundError('Work order not found');
+    }
+    if (!statuses.includes(workOrder.status)) {
+      throw new ConflictError('INVALID_STATUS', message, { status: workOrder.status });
+    }
+  };
+}
+
+// Sets the used quantity of one spare part. Adding the same part again replaces the quantity.
+// Stock is not touched here: parts are written off only when the work order is completed.
+export async function setPart(tx, user, id, { version, sparePartId, quantity }) {
+  const check = assignedTechnicianIn(user, PARTS_STATUSES, 'Parts can be recorded only while the work is in progress');
+  const part = await tx.sparePart.findUnique({ where: { id: sparePartId } });
+  if (!part) {
+    throw new NotFoundError('Spare part not found');
+  }
+
+  return changeWorkOrder(tx, {
+    id,
+    user,
+    version,
+    check,
+    history: { action: 'PART_SET' },
+    apply: async () => {
+      await tx.workOrderPart.upsert({
+        where: { workOrderId_sparePartId: { workOrderId: id, sparePartId } },
+        create: { workOrderId: id, sparePartId, quantity: toDecimalString(quantity) },
+        update: { quantity: toDecimalString(quantity) },
+      });
+      return { sparePartId, sku: part.sku, quantity };
+    },
+  });
+}
+
+export async function removePart(tx, user, id, { version, lineId }) {
+  const check = assignedTechnicianIn(user, PARTS_STATUSES, 'Parts can be changed only while the work is in progress');
+  return changeWorkOrder(tx, {
+    id,
+    user,
+    version,
+    check,
+    history: { action: 'PART_REMOVED' },
+    apply: async () => {
+      const line = await tx.workOrderPart.findFirst({ where: { id: lineId, workOrderId: id } });
+      if (!line) {
+        throw new NotFoundError('Part line not found');
+      }
+      await tx.workOrderPart.delete({ where: { id: lineId } });
+      return { sparePartId: line.sparePartId, quantity: toNumber(line.quantity) };
+    },
+  });
+}
+
+// Completes the work order and writes off every recorded part in one transaction.
+// If any part is short, the whole operation is rolled back: status, stock and history stay as they were.
+export async function completeWorkOrder(tx, user, id, { version, workPerformed, laborMinutes }) {
+  const check = assignedTechnicianIn(user, [STATUS.IN_PROGRESS], 'Only a work order in progress can be completed');
+
+  return changeWorkOrder(tx, {
+    id,
+    user,
+    version,
+    check,
+    data: { status: STATUS.COMPLETED, workPerformed, laborMinutes, completedAt: new Date() },
+    history: { action: 'COMPLETED' },
+    apply: async () => {
+      // A fixed order of updates keeps two parallel completions from locking each other.
+      const lines = await tx.workOrderPart.findMany({
+        where: { workOrderId: id },
+        orderBy: { sparePartId: 'asc' },
+        include: { sparePart: true },
+      });
+
+      const shortages = [];
+      for (const line of lines) {
+        const requested = toNumber(line.quantity);
+        const ok = await changeStock(tx, { sparePartId: line.sparePartId, delta: -requested });
+        if (!ok) {
+          shortages.push({
+            sparePartId: line.sparePartId,
+            sku: line.sparePart.sku,
+            requested,
+            onHand: toNumber(line.sparePart.quantityOnHand),
+          });
+        }
+      }
+      if (shortages.length > 0) {
+        throw new ConflictError('INSUFFICIENT_STOCK', 'Not enough spare parts in stock', { items: shortages });
+      }
+
+      for (const line of lines) {
+        await tx.inventoryTransaction.create({
+          data: {
+            sparePartId: line.sparePartId,
+            type: 'WRITE_OFF',
+            quantity: toDecimalString(-toNumber(line.quantity)),
+            workOrderId: id,
+            userId: user.id,
+          },
+        });
+      }
+      await tx.workOrderPart.updateMany({ where: { workOrderId: id }, data: { writtenOff: true } });
+
+      return {
+        workPerformed,
+        laborMinutes,
+        writtenOff: lines.map((l) => ({ sparePartId: l.sparePartId, sku: l.sparePart.sku, quantity: toNumber(l.quantity) })),
+      };
+    },
+  });
 }

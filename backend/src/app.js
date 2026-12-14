@@ -8,6 +8,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter, meRouter } from './modules/auth/auth.routes.js';
 import { clientsRouter } from './modules/clients/clients.routes.js';
 import { equipmentRouter } from './modules/equipment/equipment.routes.js';
+import { inventoryRouter } from './modules/inventory/inventory.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
 import { workOrdersRouter } from './modules/workOrders/workOrders.routes.js';
 
@@ -35,6 +36,7 @@ export function createApp() {
   app.use('/api/clients', clientsRouter);
   app.use('/api/equipment', equipmentRouter);
   app.use('/api/work-orders', workOrdersRouter);
+  app.use('/api/inventory', inventoryRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

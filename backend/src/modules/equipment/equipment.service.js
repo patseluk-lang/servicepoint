@@ -95,7 +95,7 @@ export async function equipmentQrPng(id) {
   return QRCode.toBuffer(qrPayload(id), { type: 'png', width: 512, margin: 2 });
 }
 
-// Previous repairs and open work orders of one unit, for the technician who scans its QR code.
+// Previous repairs, installed parts and open work orders of one unit, for the technician who scans its QR code.
 export async function getEquipmentHistory(id) {
   const equipment = await getEquipment(id);
   const workOrders = await prisma.workOrder.findMany({
@@ -116,10 +116,25 @@ export async function getEquipmentHistory(id) {
     },
   });
 
+  const installed = await prisma.workOrderPart.findMany({
+    where: { writtenOff: true, workOrder: { equipmentId: id } },
+    orderBy: { workOrder: { completedAt: 'desc' } },
+    select: {
+      quantity: true,
+      sparePart: { select: { id: true, name: true, sku: true, unit: true } },
+      workOrder: { select: { id: true, number: true, completedAt: true } },
+    },
+  });
+
   const shaped = workOrders.map((wo) => ({ ...wo, number: formatNumber(wo.number) }));
   return {
     equipment,
     activeWorkOrders: shaped.filter((wo) => wo.status !== 'COMPLETED'),
     completedWorkOrders: shaped.filter((wo) => wo.status === 'COMPLETED'),
+    installedParts: installed.map(({ quantity, sparePart, workOrder }) => ({
+      sparePart,
+      quantity: Number(quantity),
+      workOrder: { ...workOrder, number: formatNumber(workOrder.number) },
+    })),
   };
 }

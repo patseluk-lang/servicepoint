@@ -44,6 +44,7 @@ export const HISTORY_ACTION = {
 };
 
 export const DIAGNOSTICS_STATUSES = [STATUS.IN_PROGRESS, STATUS.WAITING_FOR_PARTS];
+export const PARTS_STATUSES = [STATUS.IN_PROGRESS, STATUS.WAITING_FOR_PARTS];
 
 export function formatNumber(number) {
   return `WO-${String(number).padStart(6, '0')}`;
