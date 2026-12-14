@@ -1,0 +1,22 @@
+# Local docs (not published)
+docs/
+
+# Node
+node_modules/
+coverage/
+*.log
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Uploaded files
+backend/uploads/
+
+# IDE
+.idea/
+.vscode/
+
+# Prisma generated client
+backend/src/generated/
