@@ -68,6 +68,15 @@ Map<String, dynamic> applyEntry(Map<String, dynamic> order, QueueEntry entry) {
         'user': {'id': '', 'fullName': payload['author'] ?? 'Me'},
       });
       result['comments'] = comments;
+    case QueueEntry.photo:
+      final attachments = [...(order['attachments'] as List<dynamic>? ?? const [])];
+      attachments.add({
+        'id': 'local-${entry.id}',
+        'localPath': payload['path'],
+        'createdAt': entry.createdAt.toUtc().toIso8601String(),
+        'user': {'id': '', 'fullName': payload['author'] ?? 'Me'},
+      });
+      result['attachments'] = attachments;
   }
 
   if (entry.changesVersion) {

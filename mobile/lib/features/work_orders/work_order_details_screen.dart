@@ -7,6 +7,7 @@ import '../../offline/queue_entry.dart';
 import '../equipment/equipment_screen.dart';
 import 'diagnostics_screen.dart';
 import 'parts_screen.dart';
+import 'photos.dart';
 import 'sync_status_screen.dart';
 import 'widgets.dart';
 import 'work_orders_repository.dart';
@@ -101,6 +102,11 @@ class _WorkOrderDetailsScreenState extends ConsumerState<WorkOrderDetailsScreen>
                       onPressed: () => addComment(value),
                       icon: const Icon(Icons.comment_outlined),
                       label: const Text('Add comment'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => takePhoto(ref, value),
+                      icon: const Icon(Icons.photo_camera_outlined),
+                      label: const Text('Add photo'),
                     ),
                   ],
           ),
@@ -260,6 +266,7 @@ class _Details extends StatelessWidget {
                 '${p.writtenOff ? ', written off' : p.enoughStock ? '' : ', not enough in stock'}',
               ),
           ]),
+        if (order.photos.isNotEmpty) section('Photos', [PhotoStrip(photos: order.photos)]),
         if (order.workPerformed != null)
           section('Work performed', [
             Text(order.workPerformed!),

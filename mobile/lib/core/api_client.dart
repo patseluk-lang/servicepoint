@@ -1,11 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import 'api_exception.dart';
 import 'idempotency.dart';
 import 'token_store.dart';
+
+/// A file sent as one multipart field. The server works out the file type from its contents.
+class UploadFile {
+  const UploadFile({required this.field, required this.bytes, required this.filename});
+
+  final String field;
+  final List<int> bytes;
+  final String filename;
+}
 
 /// JSON client for the ServicePoint API.
 ///
@@ -19,32 +29,45 @@ class ApiClient {
     http.Client? httpClient,
     this.onSessionExpired,
     this.timeout = const Duration(seconds: 15),
+    this.uploadTimeout = const Duration(seconds: 60),
   }) : _http = httpClient ?? http.Client();
 
   final String baseUrl;
   final TokenStore tokens;
   final http.Client _http;
   final Duration timeout;
+
+  /// Photos take longer than JSON requests on a slow mobile connection.
+  final Duration uploadTimeout;
   void Function()? onSessionExpired;
 
   Future<bool>? _refreshing;
 
-  Future<dynamic> get(String path, {Map<String, String>? query}) {
-    return _send('GET', path, query: query);
+  Future<dynamic> get(String path, {Map<String, String>? query}) async {
+    return _decode(await _send('GET', path, query: query));
+  }
+
+  /// The body of a response as bytes, for files such as photos.
+  Future<Uint8List> getBytes(String path) async {
+    final response = await _send('GET', path);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decode(response); // Throws the ApiException of the error response.
+    }
+    return response.bodyBytes;
   }
 
   /// [idempotencyKey] lets a caller repeat the same operation safely, for example from the offline queue.
-  Future<dynamic> post(String path, {Object? body, bool idempotent = false, String? idempotencyKey}) {
-    return _send(
-      'POST',
-      path,
-      body: body,
-      idempotencyKey: idempotencyKey ?? (idempotent ? newIdempotencyKey() : null),
-    );
+  Future<dynamic> post(String path, {Object? body, bool idempotent = false, String? idempotencyKey}) async {
+    final key = idempotencyKey ?? (idempotent ? newIdempotencyKey() : null);
+    return _decode(await _send('POST', path, body: body, idempotencyKey: key));
   }
 
-  Future<dynamic> delete(String path, {Map<String, String>? query, String? idempotencyKey}) {
-    return _send('DELETE', path, query: query, idempotencyKey: idempotencyKey);
+  Future<dynamic> postFile(String path, UploadFile file, {required String idempotencyKey}) async {
+    return _decode(await _send('POST', path, file: file, idempotencyKey: idempotencyKey));
+  }
+
+  Future<dynamic> delete(String path, {Map<String, String>? query, String? idempotencyKey}) async {
+    return _decode(await _send('DELETE', path, query: query, idempotencyKey: idempotencyKey));
   }
 
   /// Requests that do not need a session: login, refresh, logout.
@@ -53,11 +76,12 @@ class ApiClient {
     return _decode(response);
   }
 
-  Future<dynamic> _send(
+  Future<http.Response> _send(
     String method,
     String path, {
     Map<String, String>? query,
     Object? body,
+    UploadFile? file,
     String? idempotencyKey,
   }) async {
     final current = await tokens.read();
@@ -66,6 +90,7 @@ class ApiClient {
       path,
       query: query,
       body: body,
+      file: file,
       accessToken: current?.accessToken,
       idempotencyKey: idempotencyKey,
     );
@@ -88,11 +113,12 @@ class ApiClient {
         path,
         query: query,
         body: body,
+        file: file,
         accessToken: renewed?.accessToken,
         idempotencyKey: idempotencyKey,
       );
     }
-    return _decode(response);
+    return response;
   }
 
   // Parallel requests that all got 401 share one refresh call.
@@ -124,11 +150,25 @@ class ApiClient {
     String path, {
     Map<String, String>? query,
     Object? body,
+    UploadFile? file,
     String? accessToken,
     String? idempotencyKey,
   }) async {
     final uri = Uri.parse('$baseUrl$path').replace(queryParameters: query);
-    final request = http.Request(method, uri);
+    final http.BaseRequest request;
+    if (file != null) {
+      request = http.MultipartRequest(method, uri)
+        ..files.add(
+          http.MultipartFile.fromBytes(file.field, file.bytes, filename: file.filename),
+        );
+    } else {
+      final plain = http.Request(method, uri);
+      if (body != null) {
+        plain.headers['Content-Type'] = 'application/json';
+        plain.body = jsonEncode(body);
+      }
+      request = plain;
+    }
     request.headers['Accept'] = 'application/json';
     if (accessToken != null) {
       request.headers['Authorization'] = 'Bearer $accessToken';
@@ -136,13 +176,9 @@ class ApiClient {
     if (idempotencyKey != null) {
       request.headers['Idempotency-Key'] = idempotencyKey;
     }
-    if (body != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(body);
-    }
 
     try {
-      final streamed = await _http.send(request).timeout(timeout);
+      final streamed = await _http.send(request).timeout(file != null ? uploadTimeout : timeout);
       return await http.Response.fromStream(streamed);
     } on TimeoutException {
       throw const ApiException(statusCode: 0, code: 'TIMEOUT', message: 'The server did not answer in time.');

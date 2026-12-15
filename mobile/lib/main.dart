@@ -6,6 +6,7 @@ import 'features/auth/auth_controller.dart';
 import 'features/auth/login_screen.dart';
 import 'features/work_orders/dashboard_screen.dart';
 import 'features/work_orders/widgets.dart';
+import 'offline/photo_store.dart';
 import 'offline/sqlite_local_store.dart';
 import 'offline/sync_controller.dart';
 import 'providers.dart';
@@ -13,11 +14,15 @@ import 'providers.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = await SqliteLocalStore.open();
+  final photos = await PhotoStore.open();
   runApp(
     // Automatic retries are off: a failed request is shown to the technician with a "Try again" button.
     ProviderScope(
       retry: (retryCount, error) => null,
-      overrides: [localStoreProvider.overrideWithValue(store)],
+      overrides: [
+        localStoreProvider.overrideWithValue(store),
+        photoStoreProvider.overrideWithValue(photos),
+      ],
       child: const ServicePointApp(),
     ),
   );

@@ -62,6 +62,7 @@ class AuthController extends AsyncNotifier<User?> {
     final previous = await store.meta(_userKey);
     if (previous != null && (jsonDecode(previous) as Map<String, dynamic>)['id'] != user.id) {
       await store.clearAll();
+      await ref.read(photoStoreProvider).clear();
     }
     await store.setMeta(_userKey, jsonEncode(userJson));
     await ref.read(tokenStoreProvider).save(tokens);
@@ -88,6 +89,7 @@ class AuthController extends AsyncNotifier<User?> {
     }
     await ref.read(tokenStoreProvider).clear();
     await store.clearAll();
+    await ref.read(photoStoreProvider).clear();
     state = const AsyncData(null);
   }
 

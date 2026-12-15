@@ -87,6 +87,11 @@ class WorkOrdersRepository {
     return _queue(order, QueueEntry.comment, {'text': text, 'author': authorName});
   }
 
+  /// [path] is a photo already copied into the app folder by PhotoStore.keep.
+  Future<void> addPhoto(WorkOrder order, String path) {
+    return _queue(order, QueueEntry.photo, {'path': path, 'author': authorName});
+  }
+
   Future<void> _queue(WorkOrder order, String type, Map<String, dynamic> payload) {
     final entry = QueueEntry(
       id: newIdempotencyKey(),
@@ -95,7 +100,7 @@ class WorkOrdersRepository {
       payload: payload,
       // The version the technician is looking at, local changes included. The server raises
       // the version once per change, so the queued changes line up with it one after another.
-      baseVersion: type == QueueEntry.comment ? null : order.version,
+      baseVersion: type == QueueEntry.comment || type == QueueEntry.photo ? null : order.version,
       createdAt: _clock(),
     );
     return _store.addEntry(entry);

@@ -1,7 +1,12 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as paths;
+
 import '../core/api_client.dart';
 import '../core/api_exception.dart';
 import '../core/error_text.dart';
 import 'local_store.dart';
+import 'photo_store.dart';
 import 'queue_entry.dart';
 
 class SyncResult {
@@ -23,10 +28,14 @@ class SyncResult {
 /// - an entry the server rejects becomes a conflict, and the later entries of the same work order wait;
 /// - a work order with entries in the queue is never overwritten by the download.
 class SyncEngine {
-  SyncEngine({required this.api, required this.store, DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  SyncEngine({required this.api, required this.store, this.photos, DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
 
   final ApiClient api;
   final LocalStore store;
+
+  /// Where sent photos are kept for viewing. Without it a sent photo file is left where it was.
+  final PhotoStore? photos;
   final DateTime Function() _clock;
 
   Future<SyncResult> run() async {
@@ -96,15 +105,31 @@ class SyncEngine {
           idempotencyKey: entry.id,
         ),
       QueueEntry.comment => await api.post('$base/comments', body: {'text': p['text']}, idempotencyKey: entry.id),
+      QueueEntry.photo => await _sendPhoto(base, entry),
       _ => throw ApiException(statusCode: 400, code: 'UNKNOWN_ACTION', message: 'Unknown action ${entry.type}'),
     };
 
-    if (entry.type == QueueEntry.comment) {
-      // A comment answer is the comment itself, so fetch the work order to keep the local copy current.
+    if (entry.type == QueueEntry.comment || entry.type == QueueEntry.photo) {
+      // The answer is the comment or photo itself, so fetch the work order to keep the local copy current.
       await store.saveServerOrder(await api.get(base) as Map<String, dynamic>);
     } else {
       await store.saveServerOrder(response as Map<String, dynamic>);
     }
+  }
+
+  Future<Map<String, dynamic>> _sendPhoto(String base, QueueEntry entry) async {
+    final path = entry.payload['path'] as String;
+    final file = File(path);
+    if (!await file.exists()) {
+      throw const ApiException(statusCode: 400, code: 'PHOTO_MISSING', message: 'The photo file is no longer on the phone');
+    }
+    final attachment = await api.postFile(
+      '$base/attachments',
+      UploadFile(field: 'file', bytes: await file.readAsBytes(), filename: paths.basename(path)),
+      idempotencyKey: entry.id,
+    ) as Map<String, dynamic>;
+    await photos?.adopt(path, attachment['id'] as String);
+    return attachment;
   }
 
   // A part added offline has only a local line id. By the time its removal is sent, the

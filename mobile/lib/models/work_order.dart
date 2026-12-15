@@ -42,6 +42,27 @@ class Comment {
   final DateTime createdAt;
 }
 
+/// A photo of a work order: on the server (id), or taken on the phone and not sent yet (localPath).
+class Photo {
+  const Photo({required this.id, required this.createdAt, required this.author, this.localPath});
+
+  factory Photo.fromJson(Map<String, dynamic> json) {
+    return Photo(
+      id: json['id'] as String,
+      localPath: json['localPath'] as String?,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      author: (json['user'] as Map<String, dynamic>)['fullName'] as String,
+    );
+  }
+
+  final String id;
+  final String? localPath;
+  final DateTime createdAt;
+  final String author;
+
+  bool get isSent => localPath == null;
+}
+
 class PartLine {
   const PartLine({
     required this.id,
@@ -103,6 +124,7 @@ class WorkOrder {
     this.technicianName,
     this.comments = const [],
     this.parts = const [],
+    this.photos = const [],
   });
 
   factory WorkOrder.fromJson(Map<String, dynamic> json) {
@@ -139,6 +161,9 @@ class WorkOrder {
       parts: [
         for (final p in (json['parts'] as List<dynamic>? ?? const [])) PartLine.fromJson(p as Map<String, dynamic>),
       ],
+      photos: [
+        for (final a in (json['attachments'] as List<dynamic>? ?? const [])) Photo.fromJson(a as Map<String, dynamic>),
+      ],
     );
   }
 
@@ -164,6 +189,7 @@ class WorkOrder {
   final String? technicianName;
   final List<Comment> comments;
   final List<PartLine> parts;
+  final List<Photo> photos;
 
   bool get isClosed => WorkOrderStatus.closed.contains(status);
 

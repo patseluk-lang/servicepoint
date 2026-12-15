@@ -26,6 +26,7 @@ class QueueEntry {
   static const removePart = 'remove_part';
   static const complete = 'complete';
   static const comment = 'comment';
+  static const photo = 'photo';
 
   final String id;
   final String workOrderId;
@@ -44,8 +45,8 @@ class QueueEntry {
 
   bool get isConflict => state == conflict;
 
-  /// Every action except a comment changes the work order and bumps its version on the server.
-  bool get changesVersion => type != comment;
+  /// Comments and photos are only added, so the server does not bump the version for them.
+  bool get changesVersion => type != comment && type != photo;
 
   QueueEntry copyWith({
     int? baseVersion,
@@ -109,6 +110,7 @@ class QueueEntry {
       removePart => 'Remove part ${payload['sku'] ?? ''}',
       complete => 'Complete',
       comment => 'Comment',
+      photo => 'Photo',
       _ => type,
     };
   }
