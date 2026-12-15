@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/spare_part.dart';
 import '../../models/work_order.dart';
 import '../../offline/queue_entry.dart';
+import '../equipment/equipment_screen.dart';
 import 'diagnostics_screen.dart';
 import 'parts_screen.dart';
 import 'sync_status_screen.dart';
@@ -229,7 +230,20 @@ class _Details extends StatelessWidget {
           const SizedBox(height: 20),
         ],
         section('Problem', [Text(order.problemDescription), Text(order.faultCategory, style: text.bodySmall)]),
-        section('Equipment', [Text(order.equipmentName), Text('S/N ${order.equipmentSerial}', style: text.bodySmall)]),
+        section('Equipment', [
+          Text(order.equipmentName),
+          Text('S/N ${order.equipmentSerial}', style: text.bodySmall),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => EquipmentScreen(equipmentId: order.equipmentId)),
+              ),
+              icon: const Icon(Icons.history),
+              label: const Text('Equipment history'),
+            ),
+          ),
+        ]),
         section('Location', [Text(order.clientName), Text(order.locationName), Text(order.locationAddress)]),
         section('Due', [
           Text(

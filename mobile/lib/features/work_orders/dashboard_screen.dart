@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../offline/sync_controller.dart';
+import '../equipment/qr_scanner_screen.dart';
 import '../auth/auth_controller.dart';
 import '../auth/profile_screen.dart';
 import 'dashboard_stats.dart';
@@ -27,6 +28,11 @@ class DashboardScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('ServicePoint'),
         actions: [
+          IconButton(
+            tooltip: 'Scan equipment',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const QrScannerScreen())),
+          ),
           SyncButton(state: sync),
           IconButton(
             tooltip: 'Profile',
