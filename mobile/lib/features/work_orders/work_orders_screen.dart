@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/api_exception.dart';
 import '../../models/work_order.dart';
+import '../../offline/sync_controller.dart';
 import 'widgets.dart';
 import 'work_order_details_screen.dart';
 import 'work_orders_repository.dart';
@@ -71,10 +71,10 @@ class _WorkOrdersScreenState extends ConsumerState<WorkOrdersScreen> {
             child: switch (orders) {
               AsyncData(:final value) => _OrderList(
                   orders: value.where((o) => _filter.matches(o, DateTime.now())).toList(),
-                  onRefresh: () => ref.refresh(myWorkOrdersProvider.future),
+                  onRefresh: () => ref.read(syncProvider.notifier).sync(),
                 ),
-              AsyncError(:final error) => LoadError(
-                  message: error is ApiException ? error.message : 'Could not load work orders.',
+              AsyncError() => LoadError(
+                  message: 'Could not read work orders on the phone.',
                   onRetry: () => ref.invalidate(myWorkOrdersProvider),
                 ),
               _ => const Center(child: CircularProgressIndicator()),

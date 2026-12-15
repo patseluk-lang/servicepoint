@@ -33,17 +33,18 @@ class ApiClient {
     return _send('GET', path, query: query);
   }
 
-  Future<dynamic> post(String path, {Object? body, bool idempotent = false}) {
+  /// [idempotencyKey] lets a caller repeat the same operation safely, for example from the offline queue.
+  Future<dynamic> post(String path, {Object? body, bool idempotent = false, String? idempotencyKey}) {
     return _send(
       'POST',
       path,
       body: body,
-      idempotencyKey: idempotent ? newIdempotencyKey() : null,
+      idempotencyKey: idempotencyKey ?? (idempotent ? newIdempotencyKey() : null),
     );
   }
 
-  Future<dynamic> delete(String path, {Map<String, String>? query}) {
-    return _send('DELETE', path, query: query);
+  Future<dynamic> delete(String path, {Map<String, String>? query, String? idempotencyKey}) {
+    return _send('DELETE', path, query: query, idempotencyKey: idempotencyKey);
   }
 
   /// Requests that do not need a session: login, refresh, logout.

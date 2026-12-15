@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/api_exception.dart';
+import '../../offline/sync_controller.dart';
 import '../auth/auth_controller.dart';
 import '../auth/profile_screen.dart';
 import 'dashboard_stats.dart';
+import 'sync_status_screen.dart';
 import 'widgets.dart';
 import 'work_orders_repository.dart';
 import 'work_orders_screen.dart';
@@ -16,6 +17,7 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authProvider).value;
     final orders = ref.watch(myWorkOrdersProvider);
+    final sync = ref.watch(syncProvider);
 
     void openList(WorkOrderFilter filter) {
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WorkOrdersScreen(initialFilter: filter)));
@@ -25,6 +27,7 @@ class DashboardScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('ServicePoint'),
         actions: [
+          SyncButton(state: sync),
           IconButton(
             tooltip: 'Profile',
             icon: const Icon(Icons.account_circle_outlined),
@@ -33,16 +36,24 @@ class DashboardScreen extends ConsumerWidget {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.refresh(myWorkOrdersProvider.future),
+        onRefresh: () => ref.read(syncProvider.notifier).sync(),
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             Text('Hello, ${user?.fullName ?? ''}', style: Theme.of(context).textTheme.titleLarge),
+            if (sync.offline || sync.conflicts > 0) ...[
+              const SizedBox(height: 12),
+              SyncSummary(state: sync),
+            ],
             const SizedBox(height: 16),
             switch (orders) {
+              AsyncData(:final value) when value.isEmpty && sync.lastSyncAt == null => const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No work orders on the phone yet. Pull down to sync.', textAlign: TextAlign.center),
+                ),
               AsyncData(:final value) => _StatsGrid(stats: DashboardStats.from(value, DateTime.now()), onOpen: openList),
-              AsyncError(:final error) => LoadError(
-                  message: error is ApiException ? error.message : 'Could not load work orders.',
+              AsyncError() => LoadError(
+                  message: 'Could not read work orders on the phone.',
                   onRetry: () => ref.invalidate(myWorkOrdersProvider),
                 ),
               _ => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
@@ -56,6 +67,31 @@ class DashboardScreen extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Sync state in the app bar. Opens the queue screen.
+class SyncButton extends StatelessWidget {
+  const SyncButton({super.key, required this.state});
+
+  final SyncState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final waiting = state.pending + state.conflicts;
+    final icon = switch (state) {
+      SyncState(running: true) => const Icon(Icons.sync),
+      SyncState(conflicts: > 0) => Icon(Icons.sync_problem, color: scheme.error),
+      SyncState(offline: true) => const Icon(Icons.cloud_off),
+      SyncState(pending: > 0) => const Icon(Icons.cloud_upload_outlined),
+      _ => const Icon(Icons.cloud_done_outlined),
+    };
+    return IconButton(
+      tooltip: 'Sync',
+      icon: waiting > 0 ? Badge(label: Text('$waiting'), child: icon) : icon,
+      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SyncStatusScreen())),
     );
   }
 }

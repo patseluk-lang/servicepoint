@@ -45,6 +45,7 @@ class Comment {
 class PartLine {
   const PartLine({
     required this.id,
+    required this.sparePartId,
     required this.name,
     required this.sku,
     required this.unit,
@@ -57,6 +58,7 @@ class PartLine {
     final part = json['sparePart'] as Map<String, dynamic>;
     return PartLine(
       id: json['id'] as String,
+      sparePartId: part['id'] as String,
       name: part['name'] as String,
       sku: part['sku'] as String,
       unit: part['unit'] as String,
@@ -67,6 +69,7 @@ class PartLine {
   }
 
   final String id;
+  final String sparePartId;
   final String name;
   final String sku;
   final String unit;

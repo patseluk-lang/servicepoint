@@ -6,11 +6,20 @@ import 'features/auth/auth_controller.dart';
 import 'features/auth/login_screen.dart';
 import 'features/work_orders/dashboard_screen.dart';
 import 'features/work_orders/widgets.dart';
+import 'offline/sqlite_local_store.dart';
+import 'offline/sync_controller.dart';
+import 'providers.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final store = await SqliteLocalStore.open();
   runApp(
     // Automatic retries are off: a failed request is shown to the technician with a "Try again" button.
-    ProviderScope(retry: (retryCount, error) => null, child: const ServicePointApp()),
+    ProviderScope(
+      retry: (retryCount, error) => null,
+      overrides: [localStoreProvider.overrideWithValue(store)],
+      child: const ServicePointApp(),
+    ),
   );
 }
 
@@ -36,7 +45,7 @@ class ServicePointApp extends ConsumerWidget {
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal)),
       home: switch (auth) {
         AsyncData(value: null) => const LoginScreen(),
-        AsyncData() => const DashboardScreen(),
+        AsyncData() => const _SignedIn(),
         AsyncError(:final error) => Scaffold(
             body: LoadError(
               message: error is ApiException ? error.message : 'Something went wrong.',
@@ -46,5 +55,16 @@ class ServicePointApp extends ConsumerWidget {
         _ => const Scaffold(body: Center(child: CircularProgressIndicator())),
       },
     );
+  }
+}
+
+/// Keeps the sync running while a technician is signed in, and stops it after sign-out.
+class _SignedIn extends ConsumerWidget {
+  const _SignedIn();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(syncProvider);
+    return const DashboardScreen();
   }
 }

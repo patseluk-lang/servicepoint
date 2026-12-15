@@ -1,73 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/api_exception.dart';
 import '../../models/spare_part.dart';
 import '../../models/work_order.dart';
-import 'action_errors.dart';
-import 'order_refresh.dart';
 import 'widgets.dart';
 import 'work_orders_repository.dart';
 
 /// Spare parts used in one work order. Parts are written off from stock only when the work order is completed.
-class PartsScreen extends ConsumerStatefulWidget {
+class PartsScreen extends ConsumerWidget {
   const PartsScreen({super.key, required this.workOrderId});
 
   final String workOrderId;
 
   @override
-  ConsumerState<PartsScreen> createState() => _PartsScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(workOrderProvider(workOrderId));
 
-class _PartsScreenState extends ConsumerState<PartsScreen> {
-  bool _busy = false;
-
-  Future<void> _run(Future<void> Function() change) async {
-    setState(() => _busy = true);
-    try {
-      await change();
-    } on ApiException catch (e) {
-      if (mounted) {
-        showActionError(context, e);
+    Future<void> add(WorkOrder order) async {
+      final picked = await Navigator.of(context).push<SparePart>(
+        MaterialPageRoute(builder: (_) => const PartPickerScreen()),
+      );
+      if (picked == null || !context.mounted) {
+        return;
       }
-    } finally {
-      refreshOrder(ref, widget.workOrderId);
-      if (mounted) {
-        setState(() => _busy = false);
+      final quantity = await askQuantity(context, picked);
+      if (quantity != null) {
+        await runLocalChange(ref, order.id, (repo) => repo.setPart(order, picked, quantity));
       }
     }
-  }
 
-  Future<void> _add(WorkOrder order) async {
-    final picked = await Navigator.of(context).push<SparePart>(
-      MaterialPageRoute(builder: (_) => const PartPickerScreen()),
-    );
-    if (picked == null || !mounted) {
-      return;
-    }
-    final quantity = await askQuantity(context, picked);
-    if (quantity == null) {
-      return;
-    }
-    await _run(() => ref.read(workOrdersRepositoryProvider).setPart(order, picked.id, quantity));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final async = ref.watch(workOrderProvider(widget.workOrderId));
-
+    final order = async.value;
     return Scaffold(
       appBar: AppBar(title: const Text('Parts used')),
-      floatingActionButton: switch (async) {
-        AsyncData(:final value) when !value.isClosed => FloatingActionButton.extended(
-            onPressed: _busy ? null : () => _add(value),
-            icon: const Icon(Icons.add),
-            label: const Text('Add part'),
-          ),
-        _ => null,
-      },
+      floatingActionButton: order == null || order.isClosed
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => add(order),
+              icon: const Icon(Icons.add),
+              label: const Text('Add part'),
+            ),
       body: switch (async) {
-        AsyncData(:final value) => value.parts.isEmpty
+        AsyncData(value: final WorkOrder value) => value.parts.isEmpty
             ? const Center(child: Text('No parts recorded yet'))
             : ListView(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
@@ -87,17 +60,16 @@ class _PartsScreenState extends ConsumerState<PartsScreen> {
                             : IconButton(
                                 tooltip: 'Remove',
                                 icon: const Icon(Icons.delete_outline),
-                                onPressed: _busy
-                                    ? null
-                                    : () => _run(() => ref.read(workOrdersRepositoryProvider).removePart(value, line.id)),
+                                onPressed: () => runLocalChange(ref, value.id, (repo) => repo.removePart(value, line)),
                               ),
                       ),
                     ),
                 ],
               ),
-        AsyncError(:final error) => LoadError(
-            message: error is ApiException ? error.message : 'Could not load the work order.',
-            onRetry: () => refreshOrder(ref, widget.workOrderId),
+        AsyncData() => const Center(child: Text('This work order is no longer on the phone.')),
+        AsyncError() => LoadError(
+            message: 'Could not read the work order on the phone.',
+            onRetry: () => ref.invalidate(workOrderProvider(workOrderId)),
           ),
         _ => const Center(child: CircularProgressIndicator()),
       },
@@ -140,6 +112,7 @@ Future<double?> askQuantity(BuildContext context, SparePart part) {
   );
 }
 
+/// Searches the spare parts catalogue saved on the phone, so it works without a connection too.
 class PartPickerScreen extends ConsumerStatefulWidget {
   const PartPickerScreen({super.key});
 
@@ -148,10 +121,9 @@ class PartPickerScreen extends ConsumerStatefulWidget {
 }
 
 class _PartPickerScreenState extends ConsumerState<PartPickerScreen> {
-  String _search = '';
-  late Future<List<SparePart>> _parts = _load();
+  late Future<List<SparePart>> _parts = _load('');
 
-  Future<List<SparePart>> _load() => ref.read(workOrdersRepositoryProvider).searchParts(_search);
+  Future<List<SparePart>> _load(String search) => ref.read(workOrdersRepositoryProvider).searchParts(search);
 
   @override
   Widget build(BuildContext context) {
@@ -167,11 +139,7 @@ class _PartPickerScreenState extends ConsumerState<PartPickerScreen> {
                 hintText: 'Name or SKU',
                 border: OutlineInputBorder(),
               ),
-              textInputAction: TextInputAction.search,
-              onSubmitted: (value) => setState(() {
-                _search = value;
-                _parts = _load();
-              }),
+              onChanged: (value) => setState(() => _parts = _load(value)),
             ),
           ),
           Expanded(
@@ -179,10 +147,9 @@ class _PartPickerScreenState extends ConsumerState<PartPickerScreen> {
               future: _parts,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
-                  final error = snapshot.error;
                   return LoadError(
-                    message: error is ApiException ? error.message : 'Could not load the catalogue.',
-                    onRetry: () => setState(() => _parts = _load()),
+                    message: 'Could not read the catalogue on the phone.',
+                    onRetry: () => setState(() => _parts = _load('')),
                   );
                 }
                 if (!snapshot.hasData) {
@@ -190,7 +157,7 @@ class _PartPickerScreenState extends ConsumerState<PartPickerScreen> {
                 }
                 final parts = snapshot.data!;
                 if (parts.isEmpty) {
-                  return const Center(child: Text('Nothing found'));
+                  return const Center(child: Text('Nothing found. The catalogue is downloaded during sync.'));
                 }
                 return ListView.builder(
                   itemCount: parts.length,

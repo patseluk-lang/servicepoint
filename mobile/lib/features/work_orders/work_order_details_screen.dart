@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/api_exception.dart';
 import '../../models/spare_part.dart';
 import '../../models/work_order.dart';
-import 'action_errors.dart';
+import '../../offline/queue_entry.dart';
 import 'diagnostics_screen.dart';
-import 'order_refresh.dart';
 import 'parts_screen.dart';
+import 'sync_status_screen.dart';
 import 'widgets.dart';
 import 'work_orders_repository.dart';
 import 'work_report_screen.dart';
@@ -38,83 +37,80 @@ class WorkOrderDetailsScreen extends ConsumerStatefulWidget {
 }
 
 class _WorkOrderDetailsScreenState extends ConsumerState<WorkOrderDetailsScreen> {
+  // A second tap before the screen shows the new status would queue the same action twice.
   bool _busy = false;
-
-  Future<void> _changeStatus(WorkOrder order, String action) async {
-    setState(() => _busy = true);
-    try {
-      await ref.read(workOrdersRepositoryProvider).changeStatus(order, action);
-    } on ApiException catch (e) {
-      if (mounted) {
-        showActionError(context, e);
-      }
-    } finally {
-      refreshOrder(ref, order.id);
-      if (mounted) {
-        setState(() => _busy = false);
-      }
-    }
-  }
-
-  Future<void> _addComment(WorkOrder order) async {
-    final text = await _askComment(context);
-    if (text == null) {
-      return;
-    }
-    try {
-      await ref.read(workOrdersRepositoryProvider).addComment(order, text);
-    } on ApiException catch (e) {
-      if (mounted) {
-        showActionError(context, e);
-      }
-    } finally {
-      refreshOrder(ref, order.id);
-    }
-  }
-
-  void _open(Widget screen) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
-  }
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(workOrderProvider(widget.workOrderId));
+    final workOrderId = widget.workOrderId;
+    final async = ref.watch(workOrderProvider(workOrderId));
+    final queue = ref.watch(queueProvider).value ?? const <QueueEntry>[];
+    final mine = queue.where((e) => e.workOrderId == workOrderId).toList();
 
+    void open(Widget screen) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+    }
+
+    Future<void> changeStatus(WorkOrder order, String action) async {
+      if (_busy) {
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        await runLocalChange(ref, order.id, (repo) => repo.changeStatus(order, action));
+      } finally {
+        if (mounted) {
+          setState(() => _busy = false);
+        }
+      }
+    }
+
+    Future<void> addComment(WorkOrder order) async {
+      final text = await _askComment(context);
+      if (text != null) {
+        await runLocalChange(ref, order.id, (repo) => repo.addComment(order, text));
+      }
+    }
+
+    final order = async.value;
     return Scaffold(
-      appBar: AppBar(title: Text(async.value?.number ?? 'Work order')),
+      appBar: AppBar(title: Text(order?.number ?? 'Work order')),
       body: switch (async) {
-        AsyncData(:final value) => _Details(
+        AsyncData(value: null) => const Center(child: Text('This work order is no longer on the phone.')),
+        AsyncData(value: final WorkOrder value) => _Details(
             order: value,
+            queue: mine,
+            onOpenSync: () => open(const SyncStatusScreen()),
             actions: value.isClosed
                 ? const []
                 : [
                     if (canRecordWork(value.status)) ...[
                       OutlinedButton.icon(
-                        onPressed: () => _open(DiagnosticsScreen(order: value)),
+                        onPressed: () => open(DiagnosticsScreen(order: value)),
                         icon: const Icon(Icons.troubleshoot),
                         label: const Text('Diagnostics'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _open(PartsScreen(workOrderId: value.id)),
+                        onPressed: () => open(PartsScreen(workOrderId: value.id)),
                         icon: const Icon(Icons.inventory_2_outlined),
                         label: Text('Parts used (${value.parts.length})'),
                       ),
                     ],
                     OutlinedButton.icon(
-                      onPressed: () => _addComment(value),
+                      onPressed: () => addComment(value),
                       icon: const Icon(Icons.comment_outlined),
                       label: const Text('Add comment'),
                     ),
                   ],
           ),
-        AsyncError(:final error) => LoadError(
-            message: error is ApiException ? error.message : 'Could not load the work order.',
-            onRetry: () => refreshOrder(ref, widget.workOrderId),
+        AsyncError() => LoadError(
+            message: 'Could not read the work order on the phone.',
+            onRetry: () => ref.invalidate(workOrderProvider(workOrderId)),
           ),
         _ => const Center(child: CircularProgressIndicator()),
       },
-      bottomNavigationBar: switch (async) {
-        AsyncData(:final value) when nextAction(value.status) != null => SafeArea(
+      bottomNavigationBar: switch (order) {
+        final WorkOrder value when nextAction(value.status) != null => SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(16),
               // Both buttons get the same height even when a label wraps on a large system font.
@@ -125,21 +121,19 @@ class _WorkOrderDetailsScreenState extends ConsumerState<WorkOrderDetailsScreen>
                     Expanded(
                       child: value.status == WorkOrderStatus.inProgress
                           ? OutlinedButton(
-                              onPressed: _busy ? null : () => _changeStatus(value, nextAction(value.status)!.action),
+                              onPressed: () => changeStatus(value, nextAction(value.status)!.action),
                               child: Text(nextAction(value.status)!.label, textAlign: TextAlign.center),
                             )
                           : FilledButton(
-                              onPressed: _busy ? null : () => _changeStatus(value, nextAction(value.status)!.action),
-                              child: _busy
-                                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                                  : Text(nextAction(value.status)!.label, textAlign: TextAlign.center),
+                              onPressed: () => changeStatus(value, nextAction(value.status)!.action),
+                              child: Text(nextAction(value.status)!.label, textAlign: TextAlign.center),
                             ),
                     ),
                     if (value.status == WorkOrderStatus.inProgress) ...[
                       const SizedBox(width: 12),
                       Expanded(
                         child: FilledButton(
-                          onPressed: _busy ? null : () => _open(WorkReportScreen(order: value)),
+                          onPressed: () => open(WorkReportScreen(order: value)),
                           child: const Text('Complete', textAlign: TextAlign.center),
                         ),
                       ),
@@ -177,15 +171,19 @@ Future<String?> _askComment(BuildContext context) {
 }
 
 class _Details extends StatelessWidget {
-  const _Details({required this.order, required this.actions});
+  const _Details({required this.order, required this.queue, required this.actions, required this.onOpenSync});
 
   final WorkOrder order;
+  final List<QueueEntry> queue;
   final List<Widget> actions;
+  final VoidCallback onOpenSync;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     final overdue = order.isOverdue(DateTime.now());
+    final rejected = queue.any((e) => e.isConflict);
 
     Widget section(String title, List<Widget> children) {
       return Padding(
@@ -193,7 +191,7 @@ class _Details extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: text.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
+            Text(title, style: text.titleSmall?.copyWith(color: scheme.primary)),
             const SizedBox(height: 4),
             ...children,
           ],
@@ -210,6 +208,21 @@ class _Details extends StatelessWidget {
             PriorityBadge(order.priority),
           ],
         ),
+        if (queue.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Card(
+            color: rejected ? scheme.errorContainer : null,
+            child: ListTile(
+              leading: Icon(rejected ? Icons.sync_problem : Icons.cloud_upload_outlined),
+              title: Text(
+                rejected
+                    ? 'The server rejected a change. Open sync to decide what to do.'
+                    : '${queue.length} change(s) not sent to the server yet',
+              ),
+              onTap: onOpenSync,
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         if (actions.isNotEmpty) ...[
           Wrap(spacing: 8, runSpacing: 8, children: actions),
@@ -221,7 +234,7 @@ class _Details extends StatelessWidget {
         section('Due', [
           Text(
             order.dueAt == null ? 'No due date' : formatDateTime(order.dueAt!),
-            style: overdue ? TextStyle(color: Theme.of(context).colorScheme.error) : null,
+            style: overdue ? TextStyle(color: scheme.error) : null,
           ),
         ]),
         if (order.diagnosticsText != null) section('Diagnostics', [Text(order.diagnosticsText!)]),

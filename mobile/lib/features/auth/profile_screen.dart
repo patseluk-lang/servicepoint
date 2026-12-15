@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config.dart';
+import '../../core/api_exception.dart';
 import 'auth_controller.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -25,10 +26,14 @@ class ProfileScreen extends ConsumerWidget {
             icon: const Icon(Icons.logout),
             label: const Text('Sign out'),
             onPressed: () async {
-              // Take the notifier first: after popUntil this screen is gone and its ref cannot be used.
+              // Take what is needed first: after sign-out this screen is gone and its ref cannot be used.
               final auth = ref.read(authProvider.notifier);
-              Navigator.of(context).popUntil((route) => route.isFirst);
-              await auth.logout();
+              final messenger = ScaffoldMessenger.of(context);
+              try {
+                await auth.logout();
+              } on ApiException catch (e) {
+                messenger.showSnackBar(SnackBar(content: Text(e.message), duration: const Duration(seconds: 6)));
+              }
             },
           ),
         ],

@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/api_exception.dart';
 import '../../models/spare_part.dart';
 import '../../models/work_order.dart';
-import 'action_errors.dart';
-import 'order_refresh.dart';
 import 'work_orders_repository.dart';
 
 /// Reads the time spent. Returns minutes, or null when the text is not 1 to 10080 whole minutes.
@@ -14,7 +11,8 @@ int? parseLaborMinutes(String text) {
   return (value != null && value >= 1 && value <= 10080) ? value : null;
 }
 
-/// Final report. Completing the work order writes off every recorded part in one transaction.
+/// Final report. On the server, completing the work order writes off every recorded part in one
+/// transaction. Without a connection the completion waits in the queue and is sent later.
 class WorkReportScreen extends ConsumerStatefulWidget {
   const WorkReportScreen({super.key, required this.order});
 
@@ -28,7 +26,6 @@ class _WorkReportScreenState extends ConsumerState<WorkReportScreen> {
   final _formKey = GlobalKey<FormState>();
   final _work = TextEditingController();
   final _minutes = TextEditingController();
-  bool _busy = false;
 
   @override
   void dispose() {
@@ -41,23 +38,15 @@ class _WorkReportScreenState extends ConsumerState<WorkReportScreen> {
     if (!_formKey.currentState!.validate()) {
       return;
     }
-    setState(() => _busy = true);
-    try {
-      await ref.read(workOrdersRepositoryProvider).complete(
-            widget.order,
-            workPerformed: _work.text.trim(),
-            laborMinutes: parseLaborMinutes(_minutes.text)!,
-          );
-      refreshOrder(ref, widget.order.id);
-      if (mounted) {
-        Navigator.of(context).pop();
-      }
-    } on ApiException catch (e) {
-      refreshOrder(ref, widget.order.id);
-      if (mounted) {
-        showActionError(context, e);
-        setState(() => _busy = false);
-      }
+    final work = _work.text.trim();
+    final minutes = parseLaborMinutes(_minutes.text)!;
+    await runLocalChange(
+      ref,
+      widget.order.id,
+      (repo) => repo.complete(widget.order, workPerformed: work, laborMinutes: minutes),
+    );
+    if (mounted) {
+      Navigator.of(context).pop();
     }
   }
 
@@ -106,12 +95,7 @@ class _WorkReportScreenState extends ConsumerState<WorkReportScreen> {
               ),
             ],
             const SizedBox(height: 24),
-            FilledButton(
-              onPressed: _busy ? null : _complete,
-              child: _busy
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Complete work order'),
-            ),
+            FilledButton(onPressed: _complete, child: const Text('Complete work order')),
           ],
         ),
       ),
