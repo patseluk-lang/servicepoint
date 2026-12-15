@@ -77,6 +77,7 @@ model User {
   createdWorkOrders  WorkOrder[]        @relation("CreatedBy")
   workOrderHistory   WorkOrderHistory[]
   workOrderComments  WorkOrderComment[]
+  attachments        Attachment[]
   idempotencyKeys    IdempotencyKey[]
   inventoryTxns      InventoryTransaction[]
 
@@ -167,15 +168,16 @@ model WorkOrder {
   createdAt          DateTime        @default(now()) @map("created_at")
   updatedAt          DateTime        @updatedAt @map("updated_at")
 
-  client     Client             @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  location   ServiceLocation    @relation(fields: [locationId], references: [id], onDelete: Restrict)
-  equipment  Equipment          @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
-  technician User?              @relation("AssignedTechnician", fields: [technicianId], references: [id], onDelete: Restrict)
-  createdBy  User               @relation("CreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  history    WorkOrderHistory[]
-  comments   WorkOrderComment[]
-  parts      WorkOrderPart[]
-  inventory  InventoryTransaction[]
+  client      Client                 @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  location    ServiceLocation        @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  equipment   Equipment              @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  technician  User?                  @relation("AssignedTechnician", fields: [technicianId], references: [id], onDelete: Restrict)
+  createdBy   User                   @relation("CreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  history     WorkOrderHistory[]
+  comments    WorkOrderComment[]
+  parts       WorkOrderPart[]
+  attachments Attachment[]
+  inventory   InventoryTransaction[]
 
   @@index([status])
   @@index([technicianId, status])
@@ -214,6 +216,23 @@ model WorkOrderComment {
 
   @@index([workOrderId, createdAt])
   @@map("work_order_comments")
+}
+
+// A photo of a work order. The file itself is kept on disk under its id; only the name is stored.
+model Attachment {
+  id          String   @id @default(uuid()) @db.Uuid
+  workOrderId String   @map("work_order_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  filePath    String   @map("file_path")
+  mimeType    String   @map("mime_type")
+  sizeBytes   Int      @map("size_bytes")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId, createdAt])
+  @@map("attachments")
 }
 
 model IdempotencyKey {

@@ -5,7 +5,9 @@ import { idParam, partialBody, validate } from '../../middleware/validate.js';
 import { runIdempotent, sendResult } from '../../lib/idempotency.js';
 import { paginationQuery } from '../../lib/pagination.js';
 import { quantity } from '../../lib/quantity.js';
+import { receivePhoto, removePhoto, savePhoto } from '../attachments/upload.js';
 import {
+  addAttachment,
   addComment,
   assignTechnician,
   changeStatus,
@@ -190,6 +192,31 @@ workOrdersRouter.post(
     sendResult(res, result);
   },
 );
+
+workOrdersRouter.post('/:id/attachments', validate({ params: idParam }), receivePhoto, async (req, res) => {
+  const { buffer, mimeType, extension } = req.photo;
+  const saved = [];
+  try {
+    const result = await runIdempotent(req, async (tx) => ({
+      status: 201,
+      body: await addAttachment(
+        tx,
+        req.user,
+        req.validated.params.id,
+        { mimeType, sizeBytes: buffer.length, extension },
+        async (fileName) => {
+          await savePhoto(fileName, buffer);
+          saved.push(fileName);
+        },
+      ),
+    }));
+    sendResult(res, result);
+  } catch (err) {
+    // The transaction was rolled back, so a file written during it has no record and is removed.
+    await Promise.all(saved.map(removePhoto));
+    throw err;
+  }
+});
 
 // Runs a change that returns the updated work order (status 200) with Idempotency-Key support.
 function changeAndReturn(req, change) {

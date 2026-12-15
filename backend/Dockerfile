@@ -17,6 +17,8 @@ RUN DATABASE_URL=postgresql://build:build@localhost:5432/build npm ci --omit=dev
 
 COPY --chown=node:node openapi.yaml ./
 COPY --chown=node:node src ./src
+# Work order photos. docker-compose mounts a volume here so they survive a rebuild.
+RUN mkdir uploads
 
 EXPOSE 3000
 

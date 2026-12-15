@@ -29,6 +29,9 @@ services:
       SEED_PASSWORD: ${SEED_PASSWORD:-Demo1234!}
     ports:
       - "3000:3000"
+    volumes:
+      - uploads:/app/uploads
 
 volumes:
   db_data:
+  uploads:

@@ -793,6 +793,51 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/WorkOrderConflict' }
 
+  /work-orders/{id}/attachments:
+    post:
+      tags: [Work orders]
+      summary: Add a photo
+      description: >
+        One JPEG or PNG photo in the multipart field "file", up to 10 MB by default (MAX_UPLOAD_MB).
+        The type is checked from the file contents. Photos are only added, so no version is needed.
+        Not allowed on a closed work order.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: Stored photo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '400':
+          description: FILE_REQUIRED or INVALID_UPLOAD
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/WorkOrderConflict' }
+        '413':
+          description: FILE_TOO_LARGE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: UNSUPPORTED_FILE_TYPE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /work-orders/{id}/parts:
     post:
       tags: [Work orders]
@@ -965,6 +1010,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+
+  /attachments/{id}:
+    get:
+      tags: [Work orders]
+      summary: Download a photo
+      description: Available to everyone who can see the work order of the photo.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The photo file
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
 components:
   securitySchemes:
@@ -1201,6 +1264,16 @@ components:
           properties:
             comments: { type: array, items: { $ref: '#/components/schemas/Comment' } }
             parts: { type: array, items: { $ref: '#/components/schemas/WorkOrderPart' } }
+            attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+    Attachment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workOrderId: { type: string, format: uuid }
+        mimeType: { type: string, enum: [image/jpeg, image/png] }
+        sizeBytes: { type: integer }
+        createdAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/PersonRef' }
     Comment:
       type: object
       properties:

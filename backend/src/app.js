@@ -5,6 +5,7 @@ import { prisma } from './db.js';
 import { docsRouter } from './docs.js';
 import { logger } from './logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { attachmentsRouter } from './modules/attachments/attachments.routes.js';
 import { authRouter, meRouter } from './modules/auth/auth.routes.js';
 import { clientsRouter } from './modules/clients/clients.routes.js';
 import { equipmentRouter } from './modules/equipment/equipment.routes.js';
@@ -37,6 +38,7 @@ export function createApp() {
   app.use('/api/equipment', equipmentRouter);
   app.use('/api/work-orders', workOrdersRouter);
   app.use('/api/inventory', inventoryRouter);
+  app.use('/api/attachments', attachmentsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

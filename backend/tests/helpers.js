@@ -12,7 +12,7 @@ const passwordHash = bcrypt.hashSync(PASSWORD, 4);
 
 export async function resetDatabase() {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE inventory_transactions, work_order_parts, spare_parts, idempotency_keys, work_order_comments, work_order_history, work_orders, refresh_tokens, equipment, service_locations, clients, users RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE attachments, inventory_transactions, work_order_parts, spare_parts, idempotency_keys, work_order_comments, work_order_history, work_orders, refresh_tokens, equipment, service_locations, clients, users RESTART IDENTITY CASCADE',
   );
 }
 

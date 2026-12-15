@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 function required(name) {
   const value = process.env[name];
   if (!value) {
@@ -14,4 +16,7 @@ export const config = {
   jwtAccessSecret: required('JWT_ACCESS_SECRET'),
   accessTokenTtl: process.env.ACCESS_TOKEN_TTL ?? '15m',
   refreshTokenTtlDays: Number(process.env.REFRESH_TOKEN_TTL_DAYS ?? 30),
+  // Work order photos are stored here, one file per attachment.
+  uploadDir: path.resolve(process.env.UPLOAD_DIR ?? 'uploads'),
+  maxUploadBytes: Number(process.env.MAX_UPLOAD_MB ?? 10) * 1024 * 1024,
 };

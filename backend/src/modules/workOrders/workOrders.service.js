@@ -23,9 +23,12 @@ const summaryInclude = {
   createdBy: person,
 };
 
+const attachmentSelect = { id: true, workOrderId: true, mimeType: true, sizeBytes: true, createdAt: true, user: person };
+
 const detailInclude = {
   ...summaryInclude,
   comments: { orderBy: { createdAt: 'asc' }, include: { user: person } },
+  attachments: { orderBy: { createdAt: 'asc' }, select: attachmentSelect },
   parts: {
     orderBy: { createdAt: 'asc' },
     include: {
@@ -285,6 +288,52 @@ export async function addComment(tx, user, id, { text }) {
     },
   });
   return comment;
+}
+
+// Photos are only added, like comments, so they do not use the version check either.
+// `save(attachment)` writes the file inside the same transaction: if writing fails, no record is left.
+export async function addAttachment(tx, user, id, { mimeType, sizeBytes, extension }, save) {
+  const workOrder = await tx.workOrder.findUnique({ where: { id } });
+  assertVisible(user, workOrder);
+  assertOpen(workOrder);
+
+  const attachmentId = crypto.randomUUID();
+  const fileName = `${attachmentId}.${extension}`;
+  await save(fileName);
+
+  const attachment = await tx.attachment.create({
+    data: { id: attachmentId, workOrderId: id, userId: user.id, filePath: fileName, mimeType, sizeBytes },
+    select: attachmentSelect,
+  });
+  await tx.workOrder.update({ where: { id }, data: { updatedAt: new Date() } });
+  await tx.workOrderHistory.create({
+    data: {
+      workOrderId: id,
+      userId: user.id,
+      action: 'PHOTO_ADDED',
+      fromStatus: workOrder.status,
+      toStatus: workOrder.status,
+      changes: { attachmentId },
+    },
+  });
+  return attachment;
+}
+
+// Anyone who can see the work order can see its photos.
+export async function getAttachment(user, attachmentId) {
+  const attachment = await prisma.attachment.findUnique({
+    where: { id: attachmentId },
+    include: { workOrder: { select: { technicianId: true } } },
+  });
+  if (!attachment) {
+    throw new NotFoundError('Attachment not found');
+  }
+  try {
+    assertVisible(user, attachment.workOrder);
+  } catch {
+    throw new NotFoundError('Attachment not found');
+  }
+  return attachment;
 }
 
 function assignedTechnicianIn(user, statuses, message) {
